@@ -56,6 +56,11 @@
   "Face for tasks due within `telperion-soon-days' days."
   :group 'telperion)
 
+(defface telperion-detail-key
+  '((t :inherit shadow))
+  "Face for field names in the task detail view."
+  :group 'telperion)
+
 ;;;; Running taskwarrior
 
 (defun telperion--call (&rest args)
@@ -97,11 +102,15 @@ message."
 (defun telperion-tasks (&optional filters)
   "Return tasks matching FILTERS as a list of alists.
 FILTERS is a list of Taskwarrior filter strings such as
-\"project:work\"; when nil, return all pending tasks.  Each task
-is an alist whose keys are symbols, for example `description',
-`project' or `due'."
+\"project:work\"; when nil, return all pending tasks, and when it
+is the symbol `all', return every task regardless of status.
+Each task is an alist whose keys are symbols, for example
+`description', `project' or `due'."
   (let ((output (apply #'telperion--run
-                       (append (or filters '("+PENDING")) (list "export")))))
+                       (append (cond ((eq filters 'all) nil)
+                                     (filters filters)
+                                     (t '("+PENDING")))
+                               (list "export")))))
     (unless (string-empty-p output)
       (json-parse-string output
                          :object-type 'alist
@@ -138,16 +147,19 @@ is an alist whose keys are symbols, for example `description',
 (defvar-local telperion--task-table nil
   "Hash table mapping task UUID to its alist in the list buffer.")
 
+(defun telperion--due-face (date)
+  "Return the face that emphasises Taskwarrior DATE, or nil."
+  (cond ((telperion--overdue-p date) 'telperion-overdue)
+        ((telperion--due-soon-p date) 'telperion-due-soon)))
+
 (defun telperion--due-cell (task)
   "Return the formatted due-date cell for TASK."
-  (let ((due (alist-get 'due task)))
+  (let* ((due (alist-get 'due task))
+         (face (and due (telperion--due-face due)))
+         (text (and due (or (telperion--format-date due) due))))
     (cond ((not due) "")
-          ((or (telperion--overdue-p due) (telperion--due-soon-p due))
-           (propertize (or (telperion--format-date due) due)
-                       'face (if (telperion--overdue-p due)
-                                 'telperion-overdue
-                               'telperion-due-soon)))
-          (t (or (telperion--format-date due) due)))))
+          (face (propertize text 'face face))
+          (t text))))
 
 (defun telperion--entry (task)
   "Return the `tabulated-list' entry for TASK."
@@ -308,9 +320,14 @@ list buffer when the command runs inside one."
           annotations))
 
 (defun telperion--detail-string (key value)
-  "Return a printable representation of task field KEY with VALUE."
+  "Return a printable representation of task field KEY with VALUE.
+Due dates carry the same faces as the list buffer's Due column."
   (cond ((null value) "-")
-        ((and (memq key '(due entry modified scheduled until wait start end))
+        ((eq key 'due)
+         (let ((text (or (telperion--format-date value) value))
+               (face (telperion--due-face value)))
+           (if face (propertize text 'face face) text)))
+        ((and (memq key '(entry modified scheduled until wait start end))
               (stringp value))
          (or (telperion--format-date value) value))
         ((eq key 'tags) (string-join value ", "))
@@ -318,13 +335,15 @@ list buffer when the command runs inside one."
         (t (format "%s" value))))
 
 (defun telperion--insert-detail (key value)
-  "Insert one detail line for task field KEY and VALUE."
-  (if (eq key 'annotations)
-      (progn
-        (insert (format "%-12s\n" key))
-        (dolist (line (telperion--format-annotations value))
-          (insert (format "  %s\n" line))))
-    (insert (format "%-12s %s\n" key (telperion--detail-string key value)))))
+  "Insert one detail line for task field KEY and VALUE.
+The field name is dimmed with `telperion-detail-key'."
+  (let ((label (propertize (format "%-12s" key) 'face 'telperion-detail-key)))
+    (if (eq key 'annotations)
+        (progn
+          (insert label "\n")
+          (dolist (line (telperion--format-annotations value))
+            (insert (format "  %s\n" line))))
+      (insert label (telperion--detail-string key value) "\n"))))
 
 (defun telperion--insert-details (task)
   "Insert a human-readable rendering of TASK into the current buffer."
@@ -337,11 +356,13 @@ list buffer when the command runs inside one."
       (unless (memq (car pair) shown)
         (telperion--insert-detail (car pair) (cdr pair))))))
 
-(defun telperion-show ()
-  "Display details of the task at point."
-  (interactive)
-  (let ((task (telperion--task-at-point))
-        (buffer (get-buffer-create "*telperion task*")))
+(defun telperion-show (&optional task)
+  "Display details of TASK, or of the task at point.
+TASK is a task alist as returned by `telperion-tasks'; when
+called interactively it is the task at point in a list buffer."
+  (interactive (list (telperion--task-at-point)))
+  (let* ((task (or task (telperion--task-at-point)))
+         (buffer (get-buffer-create "*telperion task*")))
     (with-current-buffer buffer
       (special-mode)
       (let ((inhibit-read-only t))
@@ -349,6 +370,70 @@ list buffer when the command runs inside one."
         (telperion--insert-details task)
         (goto-char (point-min))))
     (pop-to-buffer buffer)))
+
+;;;; Task selection
+
+(defun telperion--select-label (task)
+  "Return the completion label for TASK; its id keeps labels unique."
+  (let ((project (alist-get 'project task))
+        (due (alist-get 'due task)))
+    (string-join
+     (delq nil
+           (list (format "%s" (alist-get 'id task))
+                 (alist-get 'description task)
+                 (when project (format "[%s]" project))
+                 (when due (format "@%s" (or (telperion--format-date due)
+                                             due)))))
+     " ")))
+
+(defun telperion--select-annotation (task)
+  "Return the completion annotation for TASK: status, priority, tags."
+  (let ((priority (alist-get 'priority task))
+        (tags (alist-get 'tags task)))
+    (string-join
+     (delq nil
+           (list (alist-get 'status task)
+                 (and priority (format "pri:%s" priority))
+                 (and tags (string-join (mapcar (lambda (tag)
+                                                   (format "#%s" tag))
+                                                 tags)
+                                        " "))))
+     " ")))
+
+(defun telperion--completion-styles ()
+  "Return `completion-styles' with `flex' appended as a fuzzy fallback.
+The styles already configured come first, so orderless, vertico
+or any other setup keeps priority; `flex' only matches when they
+do not.  On Emacsen without `flex' the list is returned as is."
+  (if (fboundp 'completion-flex-all-completions)
+      (delete-dups (append completion-styles (list 'flex)))
+    completion-styles))
+
+;;;###autoload
+(defun telperion-select ()
+  "Pick a task with completion and show its details.
+Every task is offered, whatever its status.  Matching follows the
+active completion styles — vertico, orderless, icomplete and
+friends all work as configured — with `flex' appended so fuzzy
+search works even with the default minibuffer."
+  (interactive)
+  (let ((tasks (telperion-tasks 'all)))
+    (unless tasks
+      (user-error "No tasks"))
+    (let* ((table (mapcar (lambda (task)
+                            (cons (telperion--select-label task) task))
+                          tasks))
+           (completion-styles (telperion--completion-styles))
+           (completion-extra-properties
+            (list :annotation-function
+                  (lambda (label)
+                    (let ((task (cdr (assoc label table))))
+                      (and task (telperion--select-annotation task))))))
+           (choice (completing-read "Task: " table nil t))
+           (task (cdr (assoc choice table))))
+      (unless task
+        (user-error "No task selected"))
+      (telperion-show task))))
 
 (provide 'telperion)
 ;;; telperion.el ends here

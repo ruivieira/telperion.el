@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `telperion-select`: fuzzy-search every task (any status) via
+  `completing-read` and show the picked task. Matching follows the active
+  completion styles — vertico, orderless, icomplete and friends keep working
+  as configured — with `flex` appended as a fallback, so fuzzy search also
+  works with the default minibuffer. Candidates are annotated with status,
+  priority and tags.
+- `telperion-tasks` accepts the symbol `all` to export every task regardless
+  of status (previously only pending tasks or explicit filters).
+- Detail view styling: field names are dimmed with the new
+  `telperion-detail-key` face, and the due date is colour coded with the same
+  overdue/due-soon faces the list uses.
+
 ## [0.1.0] - 2026-12-13
 
 First release.
