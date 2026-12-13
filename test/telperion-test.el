@@ -17,6 +17,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'ert)
 (require 'telperion)
 
@@ -211,6 +212,105 @@ seed tasks with `telperion--call'."
   "A missing taskwarrior binary signals `user-error'."
   (let ((telperion-program "telperion-no-such-binary"))
     (should-error (telperion-tasks) :type 'user-error)))
+
+(ert-deftest telperion-test-tasks-all-includes-completed ()
+  "`telperion-tasks' with `all' returns completed tasks too."
+  (telperion-test--with-taskwarrior
+    (telperion-test--seed "open task" "closed task")
+    ;; Complete the second task by finding it in the pending export.
+    (let ((closed (seq-find (lambda (task)
+                              (equal (alist-get 'description task)
+                                     "closed task"))
+                            (telperion-tasks))))
+      (telperion--run (alist-get 'uuid closed) "done"))
+    (should (= (length (telperion-tasks)) 1))
+    (let ((all (telperion-tasks 'all)))
+      (should (= (length all) 2))
+      (should (seq-find (lambda (task)
+                          (equal (alist-get 'status task) "completed"))
+                        all)))))
+
+(ert-deftest telperion-test-completion-styles-append-flex ()
+  "`flex' is appended after the user's own styles, when available."
+  (skip-unless (fboundp 'completion-flex-all-completions))
+  (let ((completion-styles '(orderless basic)))
+    (should (equal (telperion--completion-styles)
+                   '(orderless basic flex))))
+  ;; Already present: not duplicated.
+  (let ((completion-styles '(flex basic)))
+    (should (equal (telperion--completion-styles) '(flex basic)))))
+
+(ert-deftest telperion-test-select-shows-chosen-task ()
+  "`telperion-select' offers every task and shows the chosen one."
+  (telperion-test--with-taskwarrior
+    (telperion-test--seed "first task" "second task")
+    ;; Complete the second so `all' has to find it.
+    (let ((second (seq-find (lambda (task)
+                              (equal (alist-get 'description task)
+                                     "second task"))
+                            (telperion-tasks))))
+      (telperion--run (alist-get 'uuid second) "done"))
+    (let ((offered nil))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt table &rest _)
+                   ;; The collection must carry both tasks...
+                   (setq offered (mapcar #'car table))
+                   ;; ...and the annotation names the status.
+                   (let* ((annotation
+                           (plist-get completion-extra-properties
+                                      :annotation-function))
+                          (second-label
+                           (car (seq-find (lambda (entry)
+                                            (string-match-p "second"
+ (car entry)))
+                                          table))))
+                     (should (string-match-p "completed"
+                                             (funcall annotation
+                                                      second-label)))
+                     ;; Pick the completed one by description fragment.
+                     second-label))))
+        (telperion-select))
+      (should (= (length offered) 2))
+      (should (seq-find (lambda (label)
+                          (string-match-p "first" label))
+                        offered)))
+    ;; The detail buffer shows the chosen (completed) task.
+    (with-current-buffer "*telperion task*"
+      (should (string-match-p "second task" (buffer-string)))
+      (should (string-match-p "completed" (buffer-string)))
+      (kill-buffer))))
+
+(ert-deftest telperion-test-select-empty-db-errors ()
+  "Select with no tasks at all signals `user-error'."
+  (telperion-test--with-taskwarrior
+    (should-error (telperion-select) :type 'user-error)))
+
+(ert-deftest telperion-test-show-dims-keys-and-colours-due ()
+  "Detail view dims field names and colours the due value like the list."
+  (telperion-test--with-taskwarrior
+    (telperion--call "add" "styled task" "due:2020-01-01")
+    (with-current-buffer (get-buffer-create "*telperion-test*")
+      (unwind-protect
+          (progn
+            (telperion-list-mode)
+            (tabulated-list-print)
+            (goto-char (point-min))
+            (telperion-show)
+            (with-current-buffer "*telperion task*"
+              (goto-char (point-min))
+              ;; The field name carries the dimming face...
+              (should (re-search-forward "^description" nil t))
+              (should (eq (get-text-property (match-beginning 0) 'face)
+                          'telperion-detail-key))
+              ;; ...and an overdue due value carries the list's face.
+              (goto-char (point-min))
+              (should (re-search-forward "^due" nil t))
+              (goto-char (match-end 0))
+              (skip-chars-forward " ")
+              (should (eq (get-text-property (point) 'face)
+                          'telperion-overdue))
+              (kill-buffer)))
+        (kill-buffer "*telperion-test*")))))
 
 (provide 'telperion-test)
 ;;; telperion-test.el ends here

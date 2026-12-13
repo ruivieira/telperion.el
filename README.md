@@ -1,5 +1,9 @@
 # telperion.el
 
+<div align="center">
+  <img src="images/great-chestnut-tree.png" alt="Woodcut of the Great Chestnut Tree, Penny Magazine 1833" width="360">
+</div>
+
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Emacs 27.1+](https://img.shields.io/badge/Emacs-27.1%2B-blue.svg)](https://www.gnu.org/software/emacs/)
 
@@ -42,6 +46,11 @@ Bind the entry point and open the list:
 (global-set-key (kbd "C-c t") #'telperion-list)
 ```
 
+`M-x telperion-select` fuzzy-searches every task — completed ones included —
+through `completing-read`, so it works with whatever completion UI you already
+use (vertico, icomplete, orderless, …; `flex` is appended as a fallback) and
+opens the detail view for your pick.
+
 `M-x telperion-list` opens a tabulated list of pending tasks:
 
 ```
@@ -51,7 +60,8 @@ Bind the entry point and open the list:
 ```
 
 Due dates are coloured: red and bold once overdue, orange within
-`telperion-soon-days` of today.
+`telperion-soon-days` of today — in the list and in the detail view alike,
+where the field names are also dimmed with `telperion-detail-key`.
 
 ### Keys in the list buffer
 
@@ -74,6 +84,7 @@ on a task (`telperion-done`, `telperion-delete`, `telperion-annotate`,
 and must be run from the list buffer:
 
 - `telperion-list` — show pending tasks
+- `telperion-select` — fuzzy-pick any task (pending or completed) and show its details
 - `telperion-add` — add a task (with a prefix argument, also prompt for a project)
 - `telperion-done` — mark a task done
 - `telperion-delete` — delete a task, after confirmation
@@ -85,7 +96,7 @@ and must be run from the list buffer:
 
 - `telperion-program` — taskwarrior executable (default `"task"`)
 - `telperion-soon-days` — days before a due date counts as due soon (default `3`)
-- faces `telperion-overdue`, `telperion-due-soon`
+- faces `telperion-overdue`, `telperion-due-soon`, `telperion-detail-key`
 
 ## Tests
 
@@ -99,3 +110,7 @@ emacs --batch -L . -l test/telperion-test.el -f ert-run-tests-batch-and-exit
 ## License
 
 GNU General Public License v3.0. See [LICENSE](LICENSE).
+
+The header image is the woodcut of the Great Chestnut Tree of Mount Etna from
+*The Penny Magazine*, 6 April 1833 — public domain, via
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Penny_Magazine_1833_136_Great_Chestnut_Tree.jpg).
